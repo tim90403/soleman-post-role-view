@@ -7,6 +7,18 @@ if ( ! defined( 'ABSPATH' ) ) {
 class Soleman_PRV_Visibility {
 
 	/**
+	 * 允許指派的角色 slug（網站角色 + 訪客）。
+	 *
+	 * @return string[]
+	 */
+	public static function get_allowed_role_slugs() {
+		$slugs = array_map( 'sanitize_key', array_keys( wp_roles()->get_names() ) );
+		$slugs[] = SOLEMAN_PRV_GUEST_SLUG;
+
+		return array_values( array_unique( array_filter( $slugs ) ) );
+	}
+
+	/**
 	 * 目前使用者可匹配的角色 term slug。
 	 *
 	 * @return string[]
@@ -16,9 +28,10 @@ class Soleman_PRV_Visibility {
 			return array( SOLEMAN_PRV_GUEST_SLUG );
 		}
 
-		$user = wp_get_current_user();
+		$user  = wp_get_current_user();
+		$slugs = array_map( 'sanitize_key', (array) $user->roles );
 
-		return array_values( array_filter( (array) $user->roles ) );
+		return array_values( array_filter( $slugs ) );
 	}
 
 	/**
@@ -55,7 +68,17 @@ class Soleman_PRV_Visibility {
 			return true;
 		}
 
+		if ( self::is_authenticated_preview( $post_id ) ) {
+			return true;
+		}
+
 		$post_type = get_post_type( $post_id );
+
+		if ( 'attachment' === $post_type ) {
+			$parent_id = (int) wp_get_post_parent_id( $post_id );
+
+			return $parent_id > 0 ? self::can_current_user_view_post( $parent_id ) : true;
+		}
 
 		if ( ! $post_type || ! in_array( $post_type, Soleman_PRV_Settings::get_enabled_post_types(), true ) ) {
 			return true;
@@ -67,6 +90,7 @@ class Soleman_PRV_Visibility {
 			return true;
 		}
 
+		$terms   = array_map( 'sanitize_key', $terms );
 		$allowed = self::get_current_user_term_slugs();
 
 		return (bool) array_intersect( $terms, $allowed );
@@ -78,6 +102,12 @@ class Soleman_PRV_Visibility {
 	 * @return array<string, mixed>
 	 */
 	public static function get_visibility_tax_query() {
+		$terms = self::get_current_user_term_slugs();
+
+		if ( empty( $terms ) ) {
+			$terms = array( 'sprv-no-matching-role' );
+		}
+
 		return array(
 			'relation' => 'OR',
 			array(
@@ -87,7 +117,7 @@ class Soleman_PRV_Visibility {
 			array(
 				'taxonomy' => SOLEMAN_PRV_TAXONOMY,
 				'field'    => 'slug',
-				'terms'    => self::get_current_user_term_slugs(),
+				'terms'    => $terms,
 			),
 		);
 	}
@@ -114,5 +144,29 @@ class Soleman_PRV_Visibility {
 		$query_args['sprv_filtered'] = true;
 
 		return $query_args;
+	}
+
+	/**
+	 * 帶有效預覽 nonce，或 WP 已判定為預覽且使用者可編輯該篇。
+	 *
+	 * @param int $post_id
+	 * @return bool
+	 */
+	private static function is_authenticated_preview( $post_id ) {
+		if ( ! is_user_logged_in() || ! current_user_can( 'edit_post', $post_id ) ) {
+			return false;
+		}
+
+		$preview_id = isset( $_GET['preview_id'] ) ? (int) $_GET['preview_id'] : 0; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+
+		if ( $preview_id === (int) $post_id && ! empty( $_GET['preview_nonce'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			$nonce = sanitize_text_field( wp_unslash( $_GET['preview_nonce'] ) );
+
+			if ( wp_verify_nonce( $nonce, 'post_preview_' . $post_id ) ) {
+				return true;
+			}
+		}
+
+		return function_exists( 'is_preview' ) && is_preview() && (int) get_queried_object_id() === (int) $post_id;
 	}
 }

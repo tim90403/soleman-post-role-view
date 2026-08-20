@@ -28,6 +28,7 @@ class Soleman_PRV_Taxonomy {
 		add_action( 'add_meta_boxes', array( $this, 'maybe_remove_classic_metabox' ), 99, 2 );
 		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_admin_assets' ) );
 		add_filter( 'rest_' . SOLEMAN_PRV_TAXONOMY . '_query', array( $this, 'filter_rest_terms_query' ) );
+		add_filter( 'wp_terms_checklist_args', array( $this, 'filter_checklist_args' ), 10, 2 );
 	}
 
 	public function register() {
@@ -85,27 +86,40 @@ class Soleman_PRV_Taxonomy {
 			return;
 		}
 
-		foreach ( $roles as $slug => $label ) {
-			$existing = get_term_by( 'slug', $slug, SOLEMAN_PRV_TAXONOMY );
+		$security = Soleman_PRV_Security::instance();
+		$security->begin_term_sync();
 
-			if ( ! $existing ) {
-				wp_insert_term(
-					$label,
-					SOLEMAN_PRV_TAXONOMY,
-					array( 'slug' => $slug )
-				);
-				continue;
-			}
+		try {
+			foreach ( $roles as $slug => $label ) {
+				$slug  = sanitize_key( $slug );
+				$label = wp_strip_all_tags( (string) $label );
 
-			if ( $existing->name !== $label ) {
-				wp_update_term(
-					$existing->term_id,
-					SOLEMAN_PRV_TAXONOMY,
-					array( 'name' => $label )
-				);
+				if ( '' === $slug ) {
+					continue;
+				}
+
+				$existing = get_term_by( 'slug', $slug, SOLEMAN_PRV_TAXONOMY );
+
+				if ( ! $existing ) {
+					wp_insert_term(
+						$label,
+						SOLEMAN_PRV_TAXONOMY,
+						array( 'slug' => $slug )
+					);
+					continue;
+				}
+
+				if ( $existing->name !== $label ) {
+					wp_update_term(
+						$existing->term_id,
+						SOLEMAN_PRV_TAXONOMY,
+						array( 'name' => $label )
+					);
+				}
 			}
+		} finally {
+			$security->end_term_sync();
 		}
-
 		update_option( 'soleman_prv_roles_hash', $hash, false );
 	}
 
@@ -133,7 +147,20 @@ class Soleman_PRV_Taxonomy {
 		}
 
 		$assigned = array_map( 'intval', $assigned );
-		$terms    = $this->sort_terms_for_display( $terms );
+		$selectable_slugs = Soleman_PRV_Settings::get_selectable_roles();
+		$selectable_terms = array();
+		$locked_terms     = array();
+
+		foreach ( $this->sort_terms_for_display( $terms ) as $term ) {
+			$is_assigned   = in_array( (int) $term->term_id, $assigned, true );
+			$is_selectable = in_array( $term->slug, $selectable_slugs, true );
+
+			if ( $is_selectable ) {
+				$selectable_terms[] = $term;
+			} elseif ( $is_assigned ) {
+				$locked_terms[] = $term;
+			}
+		}
 		?>
 		<div id="taxonomy-<?php echo esc_attr( SOLEMAN_PRV_TAXONOMY ); ?>" class="categorydiv soleman-prv-metabox">
 			<p class="soleman-prv-help">
@@ -141,7 +168,7 @@ class Soleman_PRV_Taxonomy {
 			</p>
 			<input type="hidden" name="tax_input[<?php echo esc_attr( SOLEMAN_PRV_TAXONOMY ); ?>][]" value="0" />
 			<ul class="categorychecklist form-no-clear">
-				<?php foreach ( $terms as $term ) : ?>
+				<?php foreach ( $selectable_terms as $term ) : ?>
 					<li>
 						<label class="selectit">
 							<input
@@ -155,6 +182,26 @@ class Soleman_PRV_Taxonomy {
 					</li>
 				<?php endforeach; ?>
 			</ul>
+			<?php if ( ! empty( $locked_terms ) ) : ?>
+				<p class="soleman-prv-help">
+					<?php esc_html_e( '以下角色已套用，但目前不在可勾選清單中，仍會繼續生效：', 'soleman-post-role-view' ); ?>
+				</p>
+				<ul class="categorychecklist form-no-clear soleman-prv-locked-roles">
+					<?php foreach ( $locked_terms as $term ) : ?>
+						<li>
+							<label class="selectit">
+								<input
+									type="hidden"
+									name="tax_input[<?php echo esc_attr( SOLEMAN_PRV_TAXONOMY ); ?>][]"
+									value="<?php echo esc_attr( (string) $term->term_id ); ?>"
+								/>
+								<input type="checkbox" checked="checked" disabled="disabled" />
+								<?php echo esc_html( $term->name ); ?>
+							</label>
+						</li>
+					<?php endforeach; ?>
+				</ul>
+			<?php endif; ?>
 		</div>
 		<?php
 	}
@@ -207,6 +254,33 @@ class Soleman_PRV_Taxonomy {
 	public function filter_rest_terms_query( $args ) {
 		$args['hide_empty'] = false;
 
+		$selectable = Soleman_PRV_Settings::get_selectable_roles();
+
+		if ( empty( $selectable ) ) {
+			$args['include'] = array( 0 );
+		} else {
+			$args['slug'] = $selectable;
+		}
+
+		return $args;
+	}
+
+	/**
+	 * @param array<string, mixed> $args
+	 * @param int                  $post_id
+	 * @return array<string, mixed>
+	 */
+	public function filter_checklist_args( $args, $post_id ) {
+		if ( empty( $args['taxonomy'] ) || SOLEMAN_PRV_TAXONOMY !== $args['taxonomy'] ) {
+			return $args;
+		}
+
+		if ( ! class_exists( 'Soleman_PRV_Checklist_Walker' ) ) {
+			require_once SOLEMAN_PRV_DIR . 'includes/class-checklist-walker.php';
+		}
+
+		$args['walker'] = new Soleman_PRV_Checklist_Walker();
+
 		return $args;
 	}
 
@@ -219,11 +293,11 @@ class Soleman_PRV_Taxonomy {
 
 		$enabled = Soleman_PRV_Settings::get_enabled_post_types();
 
-		if ( ! in_array( $hook_suffix, array( 'edit.php', 'post.php', 'post-new.php' ), true ) ) {
+		if ( ! in_array( $hook_suffix, array( 'edit.php', 'post.php', 'post-new.php', 'settings_page_soleman-post-role-view' ), true ) ) {
 			return;
 		}
 
-		if ( ! in_array( $screen->post_type, $enabled, true ) ) {
+		if ( 'settings_page_soleman-post-role-view' !== $hook_suffix && ! in_array( $screen->post_type, $enabled, true ) ) {
 			return;
 		}
 

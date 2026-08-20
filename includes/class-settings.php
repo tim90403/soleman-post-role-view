@@ -31,11 +31,12 @@ class Soleman_PRV_Settings {
 	}
 
 	/**
-	 * @return array{post_types: string[]}
+	 * @return array{post_types: string[], selectable_roles?: string[]|null}
 	 */
 	public static function get_settings() {
 		$defaults = array(
-			'post_types' => array( 'post', 'page' ),
+			'post_types'        => array( 'post', 'page' ),
+			'selectable_roles'  => null,
 		);
 
 		$stored = get_option( self::OPTION_KEY, array() );
@@ -51,6 +52,12 @@ class Soleman_PRV_Settings {
 		}
 
 		$settings['post_types'] = array_values( array_filter( array_map( 'sanitize_key', $settings['post_types'] ) ) );
+
+		if ( array_key_exists( 'selectable_roles', $stored ) && is_array( $stored['selectable_roles'] ) ) {
+			$settings['selectable_roles'] = array_values( array_filter( array_map( 'sanitize_key', $stored['selectable_roles'] ) ) );
+		} else {
+			$settings['selectable_roles'] = null;
+		}
 
 		return $settings;
 	}
@@ -71,6 +78,45 @@ class Soleman_PRV_Settings {
 		return $valid;
 	}
 
+	/**
+	 * 設定頁可列出的角色（含訪客）。
+	 *
+	 * @return array<string, string>
+	 */
+	public static function get_available_role_choices() {
+		$choices = array(
+			SOLEMAN_PRV_GUEST_SLUG => __( '訪客', 'soleman-post-role-view' ),
+		);
+
+		foreach ( wp_roles()->get_names() as $slug => $label ) {
+			$slug = sanitize_key( $slug );
+
+			if ( '' === $slug ) {
+				continue;
+			}
+
+			$choices[ $slug ] = wp_strip_all_tags( translate_user_role( $label ) );
+		}
+
+		return $choices;
+	}
+
+	/**
+	 * 文章勾選清單中允許出現的角色 slug。未設定時預設全部。
+	 *
+	 * @return string[]
+	 */
+	public static function get_selectable_roles() {
+		$available = array_keys( self::get_available_role_choices() );
+		$stored    = self::get_settings()['selectable_roles'];
+
+		if ( null === $stored ) {
+			return $available;
+		}
+
+		return array_values( array_intersect( $stored, $available ) );
+	}
+
 	public function add_settings_page() {
 		add_options_page(
 			__( '文章角色可見性', 'soleman-post-role-view' ),
@@ -87,9 +133,12 @@ class Soleman_PRV_Settings {
 			self::OPTION_KEY,
 			array(
 				'type'              => 'array',
+				'capability'        => 'manage_options',
+				'show_in_rest'      => false,
 				'sanitize_callback' => array( $this, 'sanitize_settings' ),
 				'default'           => array(
-					'post_types' => array( 'post', 'page' ),
+					'post_types'       => array( 'post', 'page' ),
+					'selectable_roles' => null,
 				),
 			)
 		);
@@ -108,13 +157,25 @@ class Soleman_PRV_Settings {
 			'soleman-post-role-view',
 			'soleman_prv_main'
 		);
+
+		add_settings_field(
+			'soleman_prv_selectable_roles',
+			__( '可勾選的使用者角色', 'soleman-post-role-view' ),
+			array( $this, 'render_selectable_roles_field' ),
+			'soleman-post-role-view',
+			'soleman_prv_main'
+		);
 	}
 
 	/**
 	 * @param mixed $input
-	 * @return array{post_types: string[]}
+	 * @return array{post_types: string[], selectable_roles: string[]}
 	 */
 	public function sanitize_settings( $input ) {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return self::get_settings();
+		}
+
 		$post_types = array();
 
 		if ( is_array( $input ) && ! empty( $input['post_types'] ) && is_array( $input['post_types'] ) ) {
@@ -129,13 +190,27 @@ class Soleman_PRV_Settings {
 			}
 		}
 
+		$selectable_roles = array();
+		$role_choices     = array_keys( self::get_available_role_choices() );
+
+		if ( is_array( $input ) && ! empty( $input['selectable_roles'] ) && is_array( $input['selectable_roles'] ) ) {
+			foreach ( $input['selectable_roles'] as $role ) {
+				$role = sanitize_key( $role );
+
+				if ( in_array( $role, $role_choices, true ) ) {
+					$selectable_roles[] = $role;
+				}
+			}
+		}
+
 		return array(
-			'post_types' => array_values( array_unique( $post_types ) ),
+			'post_types'       => array_values( array_unique( $post_types ) ),
+			'selectable_roles' => array_values( array_unique( $selectable_roles ) ),
 		);
 	}
 
 	public function render_section_intro() {
-		echo '<p>' . esc_html__( '選擇要啟用「可見角色」勾選的文章類型。未勾選任何角色的內容，前台所有人皆可閱覽。', 'soleman-post-role-view' ) . '</p>';
+		echo '<p>' . esc_html__( '選擇要啟用「可見角色」的文章類型，以及編輯畫面中可以勾選哪些角色。未勾選任何角色的內容，前台所有人皆可閱覽。', 'soleman-post-role-view' ) . '</p>';
 	}
 
 	public function render_post_types_field() {
@@ -153,6 +228,30 @@ class Soleman_PRV_Settings {
 					/>
 					<?php echo esc_html( $label ); ?>
 					<code><?php echo esc_html( $name ); ?></code>
+				</label>
+			<?php endforeach; ?>
+		</fieldset>
+		<?php
+	}
+
+	public function render_selectable_roles_field() {
+		$selected = self::get_selectable_roles();
+		$choices  = self::get_available_role_choices();
+		?>
+		<fieldset>
+			<p class="description" style="margin-top:0;">
+				<?php esc_html_e( '只有這裡勾選的角色，才會出現在文章的「可見角色」清單（含快速編輯／批次編輯）。已套用到文章、但後來取消的角色仍會繼續生效，直到該篇被改掉。', 'soleman-post-role-view' ); ?>
+			</p>
+			<?php foreach ( $choices as $slug => $label ) : ?>
+				<label style="display:block;margin:0 0 6px;">
+					<input
+						type="checkbox"
+						name="<?php echo esc_attr( self::OPTION_KEY ); ?>[selectable_roles][]"
+						value="<?php echo esc_attr( $slug ); ?>"
+						<?php checked( in_array( $slug, $selected, true ) ); ?>
+					/>
+					<?php echo esc_html( $label ); ?>
+					<code><?php echo esc_html( $slug ); ?></code>
 				</label>
 			<?php endforeach; ?>
 		</fieldset>

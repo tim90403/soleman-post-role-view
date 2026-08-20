@@ -56,7 +56,13 @@ class Soleman_PRV_Query_Filter {
 			return;
 		}
 
-		if ( $query->get( 'sprv_filtered' ) ) {
+		if ( ! empty( $query->soleman_prv_applied ) ) {
+			return;
+		}
+
+		if ( $query->get( 'soleman_prv_per_post' ) ) {
+			$query->soleman_prv_per_post = true;
+			$query->soleman_prv_applied  = true;
 			return;
 		}
 
@@ -70,7 +76,7 @@ class Soleman_PRV_Query_Filter {
 
 		$merged = Soleman_PRV_Visibility::merge_tax_query_into_args( $query->query_vars );
 		$query->set( 'tax_query', $merged['tax_query'] );
-		$query->set( 'sprv_filtered', true );
+		$query->soleman_prv_applied = true;
 	}
 
 	/**
@@ -86,7 +92,11 @@ class Soleman_PRV_Query_Filter {
 			return $posts;
 		}
 
-		if ( $query instanceof WP_Query && ( $query->get( 'sprv_filtered' ) || $this->is_unfiltered_singular_main_query( $query ) ) ) {
+		if ( $query instanceof WP_Query && ( ! empty( $query->soleman_prv_per_post ) || $query->get( 'soleman_prv_per_post' ) ) ) {
+			return $this->filter_posts_for_editor_or_view( $posts );
+		}
+
+		if ( $query instanceof WP_Query && ( ! empty( $query->soleman_prv_applied ) || $this->is_unfiltered_singular_main_query( $query ) ) ) {
 			return $posts;
 		}
 
@@ -134,7 +144,7 @@ class Soleman_PRV_Query_Filter {
 			return $query_args;
 		}
 
-		if ( ! empty( $query_args['sprv_filtered'] ) ) {
+		if ( ! empty( $query_args['sprv_filtered'] ) || ! empty( $query_args['soleman_prv_per_post'] ) ) {
 			return $query_args;
 		}
 
@@ -180,14 +190,6 @@ class Soleman_PRV_Query_Filter {
 		}
 
 		if ( is_admin() && ! wp_doing_ajax() && ! $this->is_rest_request() ) {
-			return true;
-		}
-
-		if ( $this->is_rest_edit_context() ) {
-			return true;
-		}
-
-		if ( $this->is_elementor_edit_or_preview() ) {
 			return true;
 		}
 
@@ -260,50 +262,25 @@ class Soleman_PRV_Query_Filter {
 	}
 
 	/**
-	 * Gutenberg / 區塊編輯器以 context=edit 載入文章，不可過濾。
+	 * Gutenberg 編輯清單：保留「前台可看」或「有編輯權限」的內容。
 	 *
-	 * @return bool
+	 * @param WP_Post[] $posts
+	 * @return WP_Post[]
 	 */
-	private function is_rest_edit_context() {
-		if ( ! $this->is_rest_request() ) {
-			return false;
+	private function filter_posts_for_editor_or_view( $posts ) {
+		$filtered = array();
+
+		foreach ( $posts as $post ) {
+			if ( ! $post instanceof WP_Post ) {
+				$filtered[] = $post;
+				continue;
+			}
+
+			if ( Soleman_PRV_Visibility::can_current_user_view_post( $post->ID ) || current_user_can( 'edit_post', $post->ID ) ) {
+				$filtered[] = $post;
+			}
 		}
 
-		$context = isset( $_REQUEST['context'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['context'] ) ) : '';
-
-		return 'edit' === $context && is_user_logged_in() && current_user_can( 'edit_posts' );
-	}
-
-	/**
-	 * @return bool
-	 */
-	private function is_elementor_edit_or_preview() {
-		if ( ! is_user_logged_in() || ! current_user_can( 'edit_posts' ) ) {
-			return false;
-		}
-
-		if ( ! empty( $_GET['elementor-preview'] ) || ! empty( $_GET['elementor_library'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-			return true;
-		}
-
-		if ( ! empty( $_REQUEST['action'] ) && 'elementor_ajax' === $_REQUEST['action'] ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
-			return true;
-		}
-
-		if ( ! class_exists( '\Elementor\Plugin' ) ) {
-			return false;
-		}
-
-		$elementor = \Elementor\Plugin::$instance;
-
-		if ( ! empty( $elementor->editor ) && method_exists( $elementor->editor, 'is_edit_mode' ) && $elementor->editor->is_edit_mode() ) {
-			return true;
-		}
-
-		if ( ! empty( $elementor->preview ) && method_exists( $elementor->preview, 'is_preview_mode' ) && $elementor->preview->is_preview_mode() ) {
-			return true;
-		}
-
-		return false;
+		return $filtered;
 	}
 }

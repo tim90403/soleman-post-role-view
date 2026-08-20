@@ -25,6 +25,7 @@ class Soleman_PRV_Plugin {
 	private function __construct() {
 		add_action( 'plugins_loaded', array( $this, 'load_textdomain' ) );
 
+		Soleman_PRV_Security::instance();
 		Soleman_PRV_Taxonomy::instance();
 		Soleman_PRV_Settings::instance();
 		Soleman_PRV_Query_Filter::instance();

@@ -9,6 +9,10 @@
 	overflow: auto;
 }
 
+.soleman-prv-locked-roles {
+	opacity: 0.85;
+}
+
 .column-taxonomy-sprv_visible_role {
 	width: 12%;
 }
