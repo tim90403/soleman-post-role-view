@@ -1,0 +1,14 @@
+.soleman-prv-metabox .soleman-prv-help {
+	margin: 0 0 8px;
+	color: #646970;
+}
+
+.soleman-prv-metabox .categorychecklist {
+	margin: 0;
+	max-height: 260px;
+	overflow: auto;
+}
+
+.column-taxonomy-sprv_visible_role {
+	width: 12%;
+}

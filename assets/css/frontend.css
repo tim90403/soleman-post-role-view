@@ -1,0 +1,20 @@
+.soleman-prv-restricted-page {
+	padding: 48px 20px;
+}
+
+.soleman-prv-restricted-article {
+	max-width: 720px;
+	margin: 0 auto;
+}
+
+.soleman-prv-restricted-title {
+	margin: 0 0 16px;
+}
+
+.soleman-prv-restricted {
+	padding: 24px 20px;
+	border: 1px solid #dcdcde;
+	background: #f6f7f7;
+	font-size: 16px;
+	line-height: 1.6;
+}
