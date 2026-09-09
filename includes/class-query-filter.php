@@ -24,7 +24,6 @@ class Soleman_PRV_Query_Filter {
 
 	private function __construct() {
 		add_action( 'pre_get_posts', array( $this, 'filter_query' ), 99 );
-		add_filter( 'posts_where', array( $this, 'filter_posts_where' ), 99, 2 );
 		add_filter( 'the_posts', array( $this, 'filter_the_posts' ), 99, 2 );
 		add_filter( 'get_pages', array( $this, 'filter_get_pages' ), 99 );
 	}
@@ -59,24 +58,14 @@ class Soleman_PRV_Query_Filter {
 			return;
 		}
 
+		$hidden = Soleman_PRV_Visibility::get_hidden_post_ids();
+
+		if ( ! empty( $hidden ) ) {
+			$not_in = array_map( 'intval', (array) $query->get( 'post__not_in' ) );
+			$query->set( 'post__not_in', array_values( array_unique( array_merge( $not_in, $hidden ) ) ) );
+		}
+
 		$query->soleman_prv_applied = true;
-
-		if ( ! $query->get( 'suppress_filters' ) ) {
-			$query->soleman_prv_use_where = true;
-		}
-	}
-
-	/**
-	 * @param string   $where
-	 * @param WP_Query $query
-	 * @return string
-	 */
-	public function filter_posts_where( $where, $query ) {
-		if ( ! $query instanceof WP_Query || empty( $query->soleman_prv_use_where ) ) {
-			return $where;
-		}
-
-		return $where . Soleman_PRV_Visibility::get_visibility_where_sql();
 	}
 
 	/**
@@ -96,7 +85,7 @@ class Soleman_PRV_Query_Filter {
 			return $this->filter_posts_for_editor_or_view( $posts );
 		}
 
-		if ( $query instanceof WP_Query && ! empty( $query->soleman_prv_use_where ) ) {
+		if ( $query instanceof WP_Query && ! empty( $query->soleman_prv_applied ) ) {
 			return $posts;
 		}
 

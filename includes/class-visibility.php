@@ -6,6 +6,15 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class Soleman_PRV_Visibility {
 
+	const CACHE_GROUP          = 'soleman_prv';
+	const CACHE_VERSION_OPTION = 'soleman_prv_cache_version';
+	const CACHE_TTL            = 43200;
+
+	/**
+	 * @var int[]|null
+	 */
+	private static $hidden_post_ids = null;
+
 	/**
 	 * 允許指派的角色 slug（網站角色 + 訪客）。
 	 *
@@ -97,55 +106,106 @@ class Soleman_PRV_Visibility {
 	}
 
 	/**
-	 * 查詢用 SQL：未指定角色 = 所有人可見；有指定則需符合目前使用者角色。
-	 * 不使用 tax_query。WP 將 NOT EXISTS 與 IN 用 OR 組合時會 INNER JOIN
-	 * term_relationships，Elementor Loop 等查詢常因此得到空結果。
+	 * 目前使用者看不到的文章 ID（有指定角色、且未包含其角色）。
+	 * 第一次查出後寫入記憶體、物件快取與 transient，之後同角色的查詢直接重用。
 	 *
+	 * @return int[]
+	 */
+	public static function get_hidden_post_ids() {
+		if ( is_array( self::$hidden_post_ids ) ) {
+			return self::$hidden_post_ids;
+		}
+
+		$slugs     = self::get_current_user_term_slugs();
+		$cache_key = self::hidden_post_ids_cache_key( $slugs );
+
+		$cached = wp_cache_get( $cache_key, self::CACHE_GROUP );
+
+		if ( is_array( $cached ) ) {
+			self::$hidden_post_ids = $cached;
+			return self::$hidden_post_ids;
+		}
+
+		$cached = get_transient( $cache_key );
+
+		if ( is_array( $cached ) ) {
+			self::$hidden_post_ids = $cached;
+			wp_cache_set( $cache_key, $cached, self::CACHE_GROUP, self::CACHE_TTL );
+			return self::$hidden_post_ids;
+		}
+
+		self::$hidden_post_ids = self::query_hidden_post_ids( $slugs );
+		wp_cache_set( $cache_key, self::$hidden_post_ids, self::CACHE_GROUP, self::CACHE_TTL );
+		set_transient( $cache_key, self::$hidden_post_ids, self::CACHE_TTL );
+
+		return self::$hidden_post_ids;
+	}
+
+	public static function flush_hidden_post_ids_cache() {
+		self::$hidden_post_ids = null;
+		update_option( self::CACHE_VERSION_OPTION, (string) microtime( true ), true );
+	}
+
+	/**
+	 * @param string[] $slugs
 	 * @return string
 	 */
-	public static function get_visibility_where_sql() {
+	private static function hidden_post_ids_cache_key( $slugs ) {
+		$version = (string) get_option( self::CACHE_VERSION_OPTION, '0' );
+
+		return 'soleman_prv_h_' . md5( $version . '|' . implode( ',', $slugs ) );
+	}
+
+	/**
+	 * @param string[] $slugs
+	 * @return int[]
+	 */
+	private static function query_hidden_post_ids( $slugs ) {
 		global $wpdb;
 
 		$taxonomy = SOLEMAN_PRV_TAXONOMY;
-		$posts_id = $wpdb->posts . '.ID';
-
-		$unrestricted = $wpdb->prepare(
-			"NOT EXISTS (
-				SELECT 1
-				FROM {$wpdb->term_relationships} AS sprv_tr
-				INNER JOIN {$wpdb->term_taxonomy} AS sprv_tt
-					ON sprv_tr.term_taxonomy_id = sprv_tt.term_taxonomy_id
-				WHERE sprv_tr.object_id = {$posts_id}
-					AND sprv_tt.taxonomy = %s
-			)",
-			$taxonomy
-		);
-
-		$slugs = self::get_current_user_term_slugs();
 
 		if ( empty( $slugs ) ) {
-			return " AND ( {$unrestricted} ) ";
-		}
-
-		$placeholders = implode( ',', array_fill( 0, count( $slugs ), '%s' ) );
-		$params       = array_merge( array( $taxonomy ), array_values( $slugs ) );
-
-		$role_match = $wpdb->prepare(
-			"EXISTS (
-				SELECT 1
+			$sql = $wpdb->prepare(
+				"SELECT DISTINCT sprv_tr.object_id
 				FROM {$wpdb->term_relationships} AS sprv_tr
 				INNER JOIN {$wpdb->term_taxonomy} AS sprv_tt
 					ON sprv_tr.term_taxonomy_id = sprv_tt.term_taxonomy_id
-				INNER JOIN {$wpdb->terms} AS sprv_t
-					ON sprv_tt.term_id = sprv_t.term_id
-				WHERE sprv_tr.object_id = {$posts_id}
-					AND sprv_tt.taxonomy = %s
-					AND sprv_t.slug IN ({$placeholders})
-			)",
-			...$params
-		);
+				WHERE sprv_tt.taxonomy = %s",
+				$taxonomy
+			);
+		} else {
+			$placeholders = implode( ',', array_fill( 0, count( $slugs ), '%s' ) );
+			$params       = array_merge( array( $taxonomy ), array_values( $slugs ), array( $taxonomy ) );
+			$sql          = $wpdb->prepare(
+				"SELECT DISTINCT sprv_restricted.object_id
+				FROM {$wpdb->term_relationships} AS sprv_restricted
+				INNER JOIN {$wpdb->term_taxonomy} AS sprv_restricted_tt
+					ON sprv_restricted.term_taxonomy_id = sprv_restricted_tt.term_taxonomy_id
+				LEFT JOIN (
+					SELECT DISTINCT sprv_allowed.object_id
+					FROM {$wpdb->term_relationships} AS sprv_allowed
+					INNER JOIN {$wpdb->term_taxonomy} AS sprv_allowed_tt
+						ON sprv_allowed.term_taxonomy_id = sprv_allowed_tt.term_taxonomy_id
+					INNER JOIN {$wpdb->terms} AS sprv_allowed_t
+						ON sprv_allowed_tt.term_id = sprv_allowed_t.term_id
+					WHERE sprv_allowed_tt.taxonomy = %s
+						AND sprv_allowed_t.slug IN ({$placeholders})
+				) AS sprv_ok
+					ON sprv_ok.object_id = sprv_restricted.object_id
+				WHERE sprv_restricted_tt.taxonomy = %s
+					AND sprv_ok.object_id IS NULL",
+				...$params
+			);
+		}
 
-		return " AND ( {$unrestricted} OR {$role_match} ) ";
+		$ids = $wpdb->get_col( $sql );
+
+		if ( ! is_array( $ids ) ) {
+			return array();
+		}
+
+		return array_values( array_filter( array_map( 'intval', $ids ) ) );
 	}
 
 	/**

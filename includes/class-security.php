@@ -70,6 +70,7 @@ class Soleman_PRV_Security {
 		add_action( 'pre_post_update', array( $this, 'store_previous_roles' ), 10, 1 );
 		add_action( 'save_post', array( $this, 'whitelist_assigned_roles' ), 99, 1 );
 		add_action( 'set_object_terms', array( $this, 'whitelist_assigned_roles_on_set' ), 99, 4 );
+		add_action( 'set_object_terms', array( $this, 'flush_visibility_cache_on_set' ), 100, 4 );
 	}
 
 	public function begin_term_sync() {
@@ -504,6 +505,20 @@ class Soleman_PRV_Security {
 		}
 
 		$this->sanitize_post_role_terms( (int) $object_id );
+	}
+
+	/**
+	 * @param int    $object_id
+	 * @param array  $terms
+	 * @param array  $tt_ids
+	 * @param string $taxonomy
+	 */
+	public function flush_visibility_cache_on_set( $object_id, $terms, $tt_ids, $taxonomy ) {
+		if ( SOLEMAN_PRV_TAXONOMY !== $taxonomy ) {
+			return;
+		}
+
+		Soleman_PRV_Visibility::flush_hidden_post_ids_cache();
 	}
 
 	/**
