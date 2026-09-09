@@ -53,7 +53,6 @@ class Soleman_PRV_Security {
 		add_filter( 'oembed_request_post_id', array( $this, 'guard_oembed_post_id' ) );
 		add_filter( 'oembed_response_data', array( $this, 'guard_oembed_response' ), 10, 2 );
 
-		add_filter( 'wp_sitemaps_posts_query_args', array( $this, 'filter_sitemap_query_args' ), 10, 2 );
 		add_filter( 'wp_nav_menu_objects', array( $this, 'filter_nav_menu_objects' ), 10, 1 );
 		add_filter( 'get_next_post', array( $this, 'filter_adjacent_post' ) );
 		add_filter( 'get_previous_post', array( $this, 'filter_adjacent_post' ) );
@@ -64,8 +63,6 @@ class Soleman_PRV_Security {
 		add_filter( 'woocommerce_product_is_visible', array( $this, 'filter_product_visible' ), 10, 2 );
 		add_filter( 'woocommerce_rest_prepare_product_object', array( $this, 'filter_wc_rest_product' ), 10, 3 );
 		add_filter( 'woocommerce_rest_prepare_product_variation_object', array( $this, 'filter_wc_rest_product' ), 10, 3 );
-		add_filter( 'woocommerce_rest_product_object_query', array( $this, 'filter_wc_rest_product_query' ), 10, 1 );
-		add_filter( 'woocommerce_rest_product_query', array( $this, 'filter_wc_rest_product_query' ), 10, 1 );
 
 		add_filter( 'graphql_data_is_private', array( $this, 'filter_graphql_private' ), 10, 3 );
 
@@ -90,7 +87,6 @@ class Soleman_PRV_Security {
 		}
 
 		add_filter( 'rest_prepare_revision', array( $this, 'filter_rest_prepare_revision' ), 1, 3 );
-		add_filter( 'rest_post_search_query', array( $this, 'filter_rest_search_query' ), 99, 1 );
 	}
 
 	/**
@@ -196,19 +192,7 @@ class Soleman_PRV_Security {
 			return $args;
 		}
 
-		return Soleman_PRV_Visibility::merge_tax_query_into_args( $args );
-	}
-
-	/**
-	 * @param array<string, mixed> $query_args
-	 * @return array<string, mixed>
-	 */
-	public function filter_rest_search_query( $query_args ) {
-		if ( Soleman_PRV_Visibility::current_user_bypasses() ) {
-			return $query_args;
-		}
-
-		return Soleman_PRV_Visibility::merge_tax_query_into_args( $query_args );
+		return $args;
 	}
 
 	/**
@@ -351,19 +335,6 @@ class Soleman_PRV_Security {
 	}
 
 	/**
-	 * @param array<string, mixed> $args
-	 * @param string               $post_type
-	 * @return array<string, mixed>
-	 */
-	public function filter_sitemap_query_args( $args, $post_type ) {
-		if ( ! in_array( $post_type, Soleman_PRV_Settings::get_enabled_post_types(), true ) ) {
-			return $args;
-		}
-
-		return Soleman_PRV_Visibility::merge_tax_query_into_args( $args );
-	}
-
-	/**
 	 * @param WP_Post[] $items
 	 * @return WP_Post[]
 	 */
@@ -459,22 +430,6 @@ class Soleman_PRV_Security {
 			__( '無權限閱覽', 'soleman-post-role-view' ),
 			array( 'status' => 403 )
 		);
-	}
-
-	/**
-	 * @param array<string, mixed> $args
-	 * @return array<string, mixed>
-	 */
-	public function filter_wc_rest_product_query( $args ) {
-		if ( Soleman_PRV_Visibility::current_user_bypasses() ) {
-			return $args;
-		}
-
-		if ( ! in_array( 'product', Soleman_PRV_Settings::get_enabled_post_types(), true ) ) {
-			return $args;
-		}
-
-		return Soleman_PRV_Visibility::merge_tax_query_into_args( $args );
 	}
 
 	/**

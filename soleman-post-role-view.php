@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Soleman Post Role View
  * Description: 依使用者角色控制文章在前台的可見性，支援自訂文章類型、Elementor Loop，以及快速編輯／批次編輯。
- * Version:     1.1.0
+ * Version:     1.1.1
  * Author:      Soleman
  * Text Domain: soleman-post-role-view
  * Domain Path: /languages
@@ -14,7 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'SOLEMAN_PRV_VERSION', '1.1.0' );
+define( 'SOLEMAN_PRV_VERSION', '1.1.1' );
 define( 'SOLEMAN_PRV_FILE', __FILE__ );
 define( 'SOLEMAN_PRV_DIR', plugin_dir_path( __FILE__ ) );
 define( 'SOLEMAN_PRV_URL', plugin_dir_url( __FILE__ ) );

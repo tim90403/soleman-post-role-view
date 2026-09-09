@@ -3,7 +3,7 @@ Contributors: soleman
 Requires at least: 6.0
 Tested up to: 6.8
 Requires PHP: 7.4
-Stable tag: 1.1.0
+Stable tag: 1.1.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -31,6 +31,9 @@ License URI: https://www.gnu.org/licenses/gpl-2.0.html
 4. 編輯文章時，在側邊「可見角色」勾選可觀看的角色
 
 == Changelog ==
+
+= 1.1.1 =
+* 修正 Elementor Loop 等前台查詢因 tax_query INNER JOIN 而得到空結果
 
 = 1.1.0 =
 * 設定頁可指定哪些使用者角色能出現在文章勾選清單

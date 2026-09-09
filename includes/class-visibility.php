@@ -97,53 +97,55 @@ class Soleman_PRV_Visibility {
 	}
 
 	/**
-	 * 查詢用的 tax_query：未指定角色（沒有 term）= 所有人可見。
+	 * 查詢用 SQL：未指定角色 = 所有人可見；有指定則需符合目前使用者角色。
+	 * 不使用 tax_query。WP 將 NOT EXISTS 與 IN 用 OR 組合時會 INNER JOIN
+	 * term_relationships，Elementor Loop 等查詢常因此得到空結果。
 	 *
-	 * @return array<string, mixed>
+	 * @return string
 	 */
-	public static function get_visibility_tax_query() {
-		$terms = self::get_current_user_term_slugs();
+	public static function get_visibility_where_sql() {
+		global $wpdb;
 
-		if ( empty( $terms ) ) {
-			$terms = array( 'sprv-no-matching-role' );
-		}
+		$taxonomy = SOLEMAN_PRV_TAXONOMY;
+		$posts_id = $wpdb->posts . '.ID';
 
-		return array(
-			'relation' => 'OR',
-			array(
-				'taxonomy' => SOLEMAN_PRV_TAXONOMY,
-				'operator' => 'NOT EXISTS',
-			),
-			array(
-				'taxonomy' => SOLEMAN_PRV_TAXONOMY,
-				'field'    => 'slug',
-				'terms'    => $terms,
-			),
+		$unrestricted = $wpdb->prepare(
+			"NOT EXISTS (
+				SELECT 1
+				FROM {$wpdb->term_relationships} AS sprv_tr
+				INNER JOIN {$wpdb->term_taxonomy} AS sprv_tt
+					ON sprv_tr.term_taxonomy_id = sprv_tt.term_taxonomy_id
+				WHERE sprv_tr.object_id = {$posts_id}
+					AND sprv_tt.taxonomy = %s
+			)",
+			$taxonomy
 		);
-	}
 
-	/**
-	 * 把可見性條件併入既有 tax_query。
-	 *
-	 * @param array<string, mixed> $query_args
-	 * @return array<string, mixed>
-	 */
-	public static function merge_tax_query_into_args( $query_args ) {
-		$visibility = self::get_visibility_tax_query();
+		$slugs = self::get_current_user_term_slugs();
 
-		if ( empty( $query_args['tax_query'] ) || ! is_array( $query_args['tax_query'] ) ) {
-			$query_args['tax_query'] = $visibility;
-		} else {
-			$query_args['tax_query'] = array(
-				'relation' => 'AND',
-				$query_args['tax_query'],
-				$visibility,
-			);
+		if ( empty( $slugs ) ) {
+			return " AND ( {$unrestricted} ) ";
 		}
 
-		$query_args['sprv_filtered'] = true;
+		$placeholders = implode( ',', array_fill( 0, count( $slugs ), '%s' ) );
+		$params       = array_merge( array( $taxonomy ), array_values( $slugs ) );
 
-		return $query_args;
+		$role_match = $wpdb->prepare(
+			"EXISTS (
+				SELECT 1
+				FROM {$wpdb->term_relationships} AS sprv_tr
+				INNER JOIN {$wpdb->term_taxonomy} AS sprv_tt
+					ON sprv_tr.term_taxonomy_id = sprv_tt.term_taxonomy_id
+				INNER JOIN {$wpdb->terms} AS sprv_t
+					ON sprv_tt.term_id = sprv_t.term_id
+				WHERE sprv_tr.object_id = {$posts_id}
+					AND sprv_tt.taxonomy = %s
+					AND sprv_t.slug IN ({$placeholders})
+			)",
+			...$params
+		);
+
+		return " AND ( {$unrestricted} OR {$role_match} ) ";
 	}
 
 	/**
